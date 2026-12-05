@@ -352,6 +352,12 @@ button{font-family:inherit;}
   padding:10px;border-radius:var(--r-sm);font-size:12.5px;cursor:pointer;text-align:center;font-weight:600;font-family:inherit;}
 .metric-btn.active{background:#fff;border-color:#fff;color:#000;}
 
+.tipo-row{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;}
+.tipo-btn{background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-2);
+  padding:9px 2px;border-radius:var(--r-sm);font-size:10.5px;font-weight:700;letter-spacing:0.3px;
+  text-transform:uppercase;cursor:pointer;text-align:center;font-family:inherit;}
+.tipo-btn.active{background:#fff;border-color:#fff;color:#000;}
+
 .hist-tabs{display:flex;gap:6px;margin-bottom:0;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch;scrollbar-width:none;}
 .hist-tabs::-webkit-scrollbar{display:none;}
 .hist-tab{background:rgba(255,255,255,0.04);border:1px solid var(--border);color:var(--text-2);
@@ -574,6 +580,7 @@ textarea.campo{resize:vertical;min-height:60px;line-height:1.4;font-family:var(-
       <button class="metric-btn" data-sub="historial" onclick="setHistorialSub('historial')">Hechas</button>
       <button class="metric-btn" data-sub="planificacion" onclick="setHistorialSub('planificacion')">Planificadas</button>
     </div>
+    <button class="btn-ghost tap" style="width:100%;text-align:center" onclick="openRegistro(todayISO(), true)">+ Añadir sesión</button>
     <div id="historial-sub-historial">
       <div class="hist-tabs" id="hist-filter"></div>
       <div id="hist-list"></div>
@@ -775,7 +782,7 @@ function persist(){
   saveJSON('m1000_pref', DB.pref);
 }
 
-const APP_UPDATED_AT = '18 nov 2026 a las 09:56';
+const APP_UPDATED_AT = '05 dic 2026 a las 23:22';
 
 const TIPOS = {
   series:{label:'Series de ritmo', color:'var(--c-series)', dot:'var(--blue)'},
@@ -1297,24 +1304,48 @@ function renderEstaSemanaBox(fecha){
 /* ============================================================
    REGISTRO (sheet)
    ============================================================ */
-let reg = null; // {fecha, tipo, def}
+let reg = null; // {fecha, tipo, manual, def}
+const TIPO_ORDEN = ['series','velocidad','rodaje','test'];
 
-function openRegistro(fecha){
-  const def = getSessionDef(fecha);
-  reg = {fecha, tipo:def.tipo, def};
+/* def para un tipo elegido a mano: si coincide con lo que dice el plan para
+   esa fecha se reutiliza (con sus bloques); si no, va sin bloques y el
+   formulario cae en el bloque "Libre" (series/velocidad) o campos vacíos. */
+function buildRegDef(fecha, tipo){
+  const planDef = getSessionDef(fecha);
+  return planDef.tipo===tipo ? planDef : {tipo};
+}
+function openRegistro(fecha, manualStart){
+  const planDef = getSessionDef(fecha);
+  const tipo = manualStart ? null : (planDef.tipo==='descanso' ? null : planDef.tipo);
+  reg = {fecha, tipo, manual:false, def: tipo ? buildRegDef(fecha, tipo) : {tipo:null}};
   quickTiempos = [];
   renderRegistroSheet();
 }
 function regOnDateChange(v){
   reg.fecha = v;
-  const def = getSessionDef(v);
-  reg.tipo = def.tipo; reg.def = def;
+  if(!reg.manual){
+    const planDef = getSessionDef(v);
+    reg.tipo = planDef.tipo==='descanso' ? null : planDef.tipo;
+  }
+  reg.def = reg.tipo ? buildRegDef(v, reg.tipo) : {tipo:null};
   quickTiempos = [];
   renderRegistroSheet();
 }
+function regSetTipo(tipo){
+  reg.tipo = tipo;
+  reg.manual = true;
+  reg.def = buildRegDef(reg.fecha, tipo);
+  quickTiempos = [];
+  renderRegistroSheet();
+}
+function renderTipoSelector(tipo){
+  return `<div class="tipo-row">${TIPO_ORDEN.map(t=>
+    `<button type="button" class="tipo-btn ${t===tipo?'active':''}" onclick="regSetTipo('${t}')">${TIPOS[t].label.split(' ')[0]}</button>`
+  ).join('')}</div>`;
+}
 function renderRegistroSheet(){
   const tipo = reg.tipo;
-  const meta = TIPOS[tipo] || {label:'Descanso', color:'var(--text-3)'};
+  const meta = tipo ? (TIPOS[tipo] || {label:'Descanso', color:'var(--text-3)'}) : {label:'Nueva sesión', color:'var(--text-3)'};
   let body = '';
   if(tipo==='series' || tipo==='velocidad'){
     if(reg.def.bloques && reg.def.bloques.length){
@@ -1387,12 +1418,13 @@ function renderRegistroSheet(){
     `;
     reg.calentamiento = true; reg.gel = false;
   } else {
-    body = `<div class="empty">Hoy toca descanso. Puedes registrar una sesión en otra fecha.</div>`;
+    body = `<div class="empty">Elige el tipo de sesión para registrarla.</div>`;
   }
   openSheet(`
     <div class="sheet-title" style="color:${meta.color}">${meta.label}</div>
     <div class="field"><label class="field-lbl">Fecha</label>
       <input class="campo" type="date" id="reg-fecha" value="${reg.fecha}" onchange="regOnDateChange(this.value)"></div>
+    <div class="field"><label class="field-lbl">Tipo de sesión</label>${renderTipoSelector(tipo)}</div>
     ${body}
     <div class="sheet-actions">
       <button class="secondary" onclick="closeSheet()">Cancelar</button>
@@ -1414,8 +1446,9 @@ function upsertSesion(obj){
   else { obj.id = uid(); DB.sesiones.push(obj); }
 }
 function saveRegistro(){
-  if(document.querySelector('#sheet .time-error')){ toast('Revisa los tiempos marcados en rojo'); return; }
   const fecha = reg.fecha, tipo = reg.tipo;
+  if(!tipo){ toast('Elige el tipo de sesión'); return; }
+  if(document.querySelector('#sheet .time-error')){ toast('Revisa los tiempos marcados en rojo'); return; }
   if(tipo==='series' || tipo==='velocidad'){
     const fcmax = parseFloat(document.getElementById('reg-fcmax').value)||null;
     const cadencia = parseFloat(document.getElementById('reg-cadencia').value)||null;
